@@ -1,7 +1,7 @@
 # AutoVault
 
 **Automated Linux Backup, Integrity Verification and Disaster Recovery System using Bash**
-Linux & Shell Programming (CSET-213) · School of CSET, Bennett University · Academic year 2025-26
+Linux & Shell Programming (CSET-213) · School of CSET, Bennett University · Academic year 2026-27
 
 ## Introduction
 Data is lost through accidental deletion, hardware failure, corruption or malware. Linux has excellent tools for archiving, synchronising, hashing and scheduling, but using them correctly needs several commands and discipline. AutoVault wraps `tar`, `gzip`, `rsync`, `sha256sum`, `find` and `cron` in one modular, menu-driven Bash application that treats **verification and recovery as first-class steps**.
