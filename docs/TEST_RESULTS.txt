@@ -1,0 +1,598 @@
+AutoVault test suite   (2026-12-03 21:46:09)   sandbox: /tmp/autovault-tests.kkRpYY
+Running as: nobody (uid 65534)
+
+=== TEST 01: Successful full backup
+    Objective : A full tar.gz backup is created, checksummed, catalogued and logged.
+    Procedure : ./autovault.sh --full
+    Expected  : exit 0; backup_*.tar.gz + .sha256 exist; catalogue has 1 FULL; log has [SUCCESS]
+    [PASS] exit code 0
+    [PASS] archive created: backup_2026-12-03_21-46-09.tar.gz
+    [PASS] checksum file created
+    [PASS] catalogue has exactly one FULL entry
+    [PASS] log contains [SUCCESS] Backup created
+    [PASS] new backup was auto-verified
+    [PASS] no temp files left behind
+
+=== TEST 02: Successful incremental backup (baseline)
+    Objective : The first incremental run creates the baseline snapshot of a new chain.
+    Procedure : ./autovault.sh --incremental
+    Expected  : exit 0; incr_* directory exists; says baseline; every file copied
+    [PASS] exit code 0
+    [PASS] reported as baseline
+    [PASS] snapshot directory exists
+    [PASS] snapshot content equals source
+    [PASS] manifest exists in checksums/
+    [PASS] catalogue: INCR with parent '-'
+
+=== TEST 03: New file detection
+    Objective : A file created after the previous snapshot is stored by the next incremental run.
+    Procedure : echo ... > data/newfile.txt ; ./autovault.sh --incremental
+    Expected  : output lists '+ new newfile.txt'; 1 new; unchanged files are hard links
+    [PASS] exit code 0
+    [PASS] newfile.txt reported as new
+    [PASS] summary says 1 new, 0 modified, 0 deleted
+    [PASS] snapshot contains newfile.txt
+    [PASS] parent of #3 is #2
+    [PASS] unchanged file is a HARD LINK to previous snapshot (no extra space)
+    [PASS] new data stored is far smaller than the snapshot
+
+=== TEST 04: Modified file detection
+    Objective : A changed file is stored again; the older snapshot keeps the OLD version.
+    Procedure : echo 'v2' >> data/docs/report.txt ; ./autovault.sh --incremental
+    Expected  : output lists '~ modified docs/report.txt'; old snapshot unchanged
+    [PASS] exit code 0
+    [PASS] report.txt reported as modified
+    [PASS] new snapshot has the new text
+    [PASS] previous snapshot still has the OLD text (not corrupted)
+    [PASS] previous snapshot still verifies
+
+=== TEST 05: Deleted file handling
+    Objective : A file deleted from the source is absent from the new snapshot but still present in older ones.
+    Procedure : rm data/docs/numbers.txt ; ./autovault.sh --incremental
+    Expected  : output lists '- deleted docs/numbers.txt'; snapshot #5 lacks it; #4 keeps it
+    [PASS] exit code 0
+    [PASS] numbers.txt reported as deleted
+    [PASS] absent from the newest snapshot
+    [PASS] still present in the previous snapshot (history kept)
+
+=== TEST 06: Backup listing
+    Objective : The catalogue-based list shows ID, name, type, time, size and integrity.
+    Procedure : ./autovault.sh --list
+    Expected  : 5 rows: 1 Full, 1 Incr (baseline), 3 Incr (after #n); status VERIFIED
+    [PASS] exit code 0
+    [PASS] header has all columns
+    [PASS] shows the full backup
+    [PASS] shows baseline
+    [PASS] shows chain link 'after #4'
+    [PASS] five backups reported
+    [PASS] integrity column shows VERIFIED
+
+=== TEST 07: Successful SHA-256 verification
+    Objective : Verification passes for untouched backups and matches a manual sha256sum.
+    Procedure : ./autovault.sh --verify 1 ; ./autovault.sh --verify all ; sha256sum -c <file>
+    Expected  : [ VERIFIED ], exit 0 everywhere
+    [PASS] full backup: exit 0 and VERIFIED
+    [PASS] verify all: exit 0, 5 verified, 0 failed
+    [PASS] manual 'sha256sum -c' agrees
+    [PASS] log has [VERIFY] Integrity verified
+
+=== TEST 08: Corrupted backup detection
+    Objective : Any change to a TEST backup (archive or snapshot) makes verification FAIL.
+    Procedure : append bytes to a TEST archive; edit / add / delete files in a snapshot; ./autovault.sh --verify ID
+    Expected  : [ FAILED ], exit 5, status FAILED in listing, restore refused; repaired copy verifies again
+    [PASS] tampered archive: exit code 5
+    [PASS] tampered archive: FAILED message
+    [PASS] listing marks it FAILED
+    [PASS] restore of corrupted backup refused (exit 5)
+    [PASS] nothing was extracted
+    [PASS] repaired archive verifies again
+    [PASS] modified snapshot file detected (exit 5)
+    [PASS] (shared hard link: older snapshot #4 is also flagged)
+    [PASS] added file detected (exit 5)
+    [PASS] missing checksum file detected (exit 5)
+    [PASS] after repairs everything verifies again
+
+=== TEST 09: Successful restoration (full backup)
+    Objective : A full backup is verified, validated and restored into a NEW folder with permissions kept.
+    Procedure : ./autovault.sh --restore 1
+    Expected  : exit 0; restore_1_*/data identical to the source as it was at backup time
+    [PASS] exit code 0
+    [PASS] restore folder created under RESTORE_DIR
+    [PASS] restored tree == source at backup time
+    [PASS] executable permission preserved (755)
+    [PASS] file name with spaces restored
+    [PASS] symbolic link restored as a link
+    [PASS] original source untouched (numbers.txt still deleted)
+    [PASS] log has [RESTORE] Restoration completed
+
+=== TEST 10: Incremental chain restoration
+    Objective : Every snapshot of the chain restores to exactly the state the source had at that time.
+    Procedure : ./autovault.sh --restore 2 / 3 / 4 / 5
+    Expected  : each restore equals the saved state; output shows chain '#2 -> #3 -> #4 -> #5'
+    [PASS] restore #5: exit 0
+    [PASS] chain explained in output
+    [PASS] restored #5 == state after deletion
+    [PASS] restored #4 == state after modification
+    [PASS] restored #3 == state after new file
+    [PASS] restored #2 == baseline state
+    [PASS] deleted file is back when restoring the older snapshot #4
+    [PASS] permissions preserved in snapshot restore
+
+=== TEST 11: At least 10 backup sets can be created and catalogued
+    Objective : Proposal objective: create and catalogue at least 10 timestamped backup sets.
+    Procedure : run --full / --incremental alternately until 10+ sets exist
+    Expected  : catalogue holds >= 10 entries, all names unique, all verify
+    [PASS] catalogue now holds 14 backup sets (>= 10)
+    [PASS] all backup names are unique
+    [PASS] all sets verify
+
+=== TEST 12: Retention cleanup (incl. chain protection)
+    Objective : Expired sets are removed with their checksums; sets that newer backups depend on are kept; the newest copy of a type is never deleted.
+    Procedure : back-date catalogue entries, then ./autovault.sh --cleanup (answer n), then --cleanup --yes
+    Expected  : old FULL sets deleted; old chain kept while its newest member is young; decoy files untouched
+    [PASS] manual cleanup lists eligible sets
+    [PASS] answering 'n' deletes nothing (5+ sets still catalogued)
+    [PASS] expired but needed old chain members are reported as KEPT
+    [PASS] cleanup exit 0
+    [PASS] expired FULL #1 and #2 deleted from disk
+    [PASS] catalogue no longer lists #1 and #2
+    [PASS] their checksum files were removed too
+    [PASS] old incremental #4 and #5 KEPT (snapshot #6 depends on them)
+    [PASS] young backups kept
+    [PASS] log has [CLEANUP] Deleted entries
+    [PASS] file outside the backup store untouched
+    [PASS] newest FULL (#3) and newest INCR (#6) are never deleted
+    [PASS] chain still restorable after cleanup
+    [PASS] manual --full never deletes anything (expired #3 still catalogued)
+    [PASS] scheduled --backup applies retention (expired #3 replaced by newer FULLs)
+    [PASS] tampered catalogue entry refused
+    [PASS] outside.txt still exists
+
+=== TEST 13: Cron scheduling
+    Objective : AutoVault installs, shows, de-duplicates and removes its OWN cron line only; the installed command works in cron's minimal environment.
+    Procedure : ./autovault.sh --install-cron '*/5 * * * *' ; --show-cron ; run the cron command with env -i ; --remove-cron
+    Expected  : one tagged line with absolute paths and >> cron.log 2>&1; other jobs preserved; scheduled run creates a backup
+    [PASS] install: exit 0
+    [PASS] AutoVault line present (tagged)
+    [PASS] unrelated cron job preserved
+    [PASS] absolute script path used
+    [PASS] output redirected to cron.log (>> ... 2>&1)
+    [PASS] installing twice does NOT duplicate the entry
+    [PASS] changing the schedule replaces the old line
+    [PASS] --show-cron displays the entry
+    [PASS] scheduled (non-interactive) run created a backup
+    [PASS] cron.log received the output
+    [PASS] remove: exit 0
+    [PASS] AutoVault line gone
+    [PASS] unrelated job still there
+    [PASS] invalid expression (4 fields) rejected, exit 2
+    [PASS] injection attempt rejected, exit 2
+    [PASS] empty crontab handled gracefully
+
+=== TEST 14: Invalid source directory
+    Objective : A missing or non-directory source is rejected cleanly: no archive, no catalogue entry.
+    Procedure : ./autovault.sh --source /nonexistent --full ; --source <a file> --full
+    Expected  : exit 6 (not found) / 2 (not a directory); clear message; ERROR logged
+    [PASS] missing dir: exit code 6
+    [PASS] missing dir: clear message
+    [PASS] no archive created
+    [PASS] nothing catalogued
+    [PASS] error written to the log
+    [PASS] file instead of directory: exit 2
+    [PASS] filesystem root refused
+    [PASS] backup directory inside the source is refused
+
+=== TEST 15: Insufficient permissions
+    Objective : Unreadable source, unwritable destination and unreadable files fail safely (run as an unprivileged user).
+    Procedure : as nobody: unreadable source dir; unwritable backup dir; a file inside the source with mode 000
+    Expected  : exit 4 (permission) or 1; clear message; nothing registered as a successful backup
+    [PASS] unreadable source: exit 4
+    [PASS] message mentions permission
+    [PASS] unwritable backup directory: exit 4
+    [PASS] message says cannot create directory
+    [PASS] unreadable file: backup fails (exit 1)
+    [PASS] failed backup is NOT catalogued
+    [PASS] no half-written archive left
+    [PASS] failure logged as ERROR
+
+=== TEST 16: Missing dependency
+    Objective : AutoVault checks for required programs at start-up and explains how to install them.
+    Procedure : run with a PATH that has every tool except rsync (and one without crontab)
+    Expected  : exit 3; message 'Missing required command(s): rsync' + apt hint
+    [PASS] exit code 3
+    [PASS] names the missing command
+    [PASS] gives an apt install hint
+    [PASS] missing crontab: exit 3 with hint for package 'cron'
+
+=== TEST 17: Invalid menu input
+    Objective : The interactive menu rejects bad choices, never crashes and exits cleanly on end-of-input.
+    Procedure : printf 'abc\n10\n\n-1\n0\n' | ./autovault.sh ; ./autovault.sh < /dev/null
+    Expected  : an error message per bad choice, menu keeps running, then 'Goodbye', exit 0
+    [PASS] exit code 0
+    [PASS] 'abc' rejected
+    [PASS] '0' is Exit, not an error
+    [PASS] '10' rejected
+    [PASS] '-1' rejected
+    [PASS] '1.5' rejected
+    [PASS] empty input rejected
+    [PASS] clean goodbye
+    [PASS] no backup was created by invalid input
+    [PASS] end-of-input (Ctrl+D) exits cleanly with 0
+    [PASS] unknown command-line option: exit 2 + hint
+    [PASS] unknown backup ID: exit 6
+    [PASS] non-numeric backup ID: exit 6
+
+=== TEST 18: All nine menu options work together
+    Objective : Drive every menu entry through the real interactive loop.
+    Procedure : printf '1 2 3 4/latest 5/latest/(Enter)/y 6 7/6/9 8/1/7 9/3/5 0' | ./autovault.sh
+    Expected  : each module's heading appears; final 'Goodbye'; exit 0
+    [PASS] exit code 0
+    [PASS] 1) full backup ran
+    [PASS] 2) incremental backup ran
+    [PASS] 3) listing shown
+    [PASS] 4) verification ran
+    [PASS] 5) restore completed
+    [PASS] 6) cleanup ran
+    [PASS] 7) scheduler menu shown
+    [PASS] 8) log viewer shown
+    [PASS] 9) remote copy and alerts menu
+    [PASS] 0) exit
+
+=== TEST 19: Security: malicious archives are refused
+    Objective : A genuine-looking (correct checksum) archive that tries path traversal or writes through a symlink must not be extracted.
+    Procedure : hand-craft tar files with an absolute path, a '../' path and a symlink escape; register them; --restore
+    Expected  : restore refused with 'UNSAFE ARCHIVE'; victim directory stays empty
+    [PASS] absolute path member: refused (exit 5)
+    [PASS] '../' member: refused (exit 5)
+    [PASS] write-through-symlink: refused (exit 5)
+    [PASS] victim directory is still empty
+    [PASS] nothing was written next to the sandbox either
+    [PASS] refusals are logged
+
+=== TEST 20: Security: configuration is parsed, never executed
+    Objective : A malicious value in the config file cannot run commands; bad values are rejected.
+    Procedure : config with SOURCE_DIR="$(touch pwned)", an unknown key, RETENTION_DAYS=abc
+    Expected  : no command runs; exit 2 for invalid settings
+    [PASS] command substitution is NOT executed
+    [PASS] value rejected (exit 2)
+    [PASS] unknown key rejected (exit 2)
+    [PASS] RETENTION_DAYS=abc rejected (exit 2)
+    [PASS] garbage line rejected (exit 2)
+    [PASS] missing config file: exit 6
+
+=== TEST 21: Robustness: paths with spaces, concurrency, Ctrl+C
+    Objective : Quoting is correct everywhere; two operations cannot run at once; Ctrl+C leaves no junk.
+    Procedure : source dir 'my data'; hold the lock and start a second backup; send SIGINT to the menu
+    Expected  : backup/restore work; second run refused; exit 130 and no temp files
+    [PASS] full backup of a path with spaces
+    [PASS] incremental backup of a path with spaces
+    [PASS] restore of a path with spaces
+    [PASS] restored file with spaces in name
+    [PASS] second operation refused while the lock is held
+    [PASS] Ctrl+C (SIGINT) in the menu: exit code 130
+    [PASS] Ctrl+C message shown
+    [PASS] no temp files left
+
+=== TEST 22: UI: Swiss minimal dashboard and styling
+    Objective : The home screen is a dashboard with live values; colours obey the redirect/NO_COLOR rules; no cyan; narrow and ASCII terminals work.
+    Procedure : pipe '9' into the menu; repeat with AUTOVAULT_COLOR=always, COLUMNS=50, LANG=C, a different RETENTION_DAYS
+    Expected  : logo, SYSTEM, OPERATIONS 1-9, footer; no ANSI when redirected; ANSI (no cyan) when forced; no non-ASCII bytes under LANG=C
+    [PASS] exit code 0
+    [PASS] logo and version
+    [PASS] SYSTEM block with live source path (shown as ~ under HOME)
+    [PASS] SYSTEM block shows the real backup count (1 available)
+    [PASS] retention comes from the config (9 days)
+    [PASS] OPERATIONS block lists all nine entries
+    [PASS] footer names course and university
+    [PASS] no ANSI escape codes when output is redirected
+    [PASS] AUTOVAULT_COLOR=always forces colour
+    [PASS] palette contains no cyan
+    [PASS] AUTOVAULT_COLOR=always overrides
+    [PASS] COLUMNS=50: compact layout still shows all nine entries
+    [PASS] COLUMNS=50: separator lines fit the terminal
+    [PASS] LANG=C: output is pure ASCII
+    [PASS] LANG=C: listing still readable
+    [PASS] invalid input is explained and the menu stays alive
+    [PASS] invalid input is not reported twice
+
+=== TEST 23: UI: real progress bar and per-operation Ctrl+C (pseudo-terminal)
+    Objective : On a real terminal the backup shows a progress bar driven by real counts; Ctrl+C cancels only the running operation.
+    Procedure : run the menu under 'script' (a pty): backup, then a second backup interrupted with SIGINT to the whole process group
+    Expected  : bar reaches 100% with true file count; after Ctrl+C: 'Cancelled', menu continues, exit 0, no temp files
+    [PASS] progress line is shown on a TTY
+    [PASS] progress ends at 100% with the real file count
+    [PASS] reported file count equals the real file count (6)
+    [PASS] Ctrl+C: operation reports 'Cancelled'
+    [PASS] Ctrl+C: application kept running and exited normally
+    [PASS] Ctrl+C: no temporary files left
+    [PASS] Ctrl+C: cancellation logged
+
+=== TEST 24: Restore a single file or folder (--path)
+    Objective : Only the requested item is extracted, from full archives and from incremental snapshots; unsafe or unknown paths are refused.
+    Procedure : backup, change the source, ./autovault.sh --restore ID --path docs/report.txt | docs | ../x | /etc/passwd | nothere
+    Expected  : exactly the old file/folder is restored into a *_partial folder; nothing else; exit 2 for unsafe, 6 for unknown
+    [PASS] full: exit code 0
+    [PASS] full: restored into a *_partial folder
+    [PASS] full: the file has its ORIGINAL content
+    [PASS] full: nothing else was extracted
+    [PASS] full: summary names the path
+    [PASS] full: log records only=
+    [PASS] full: a folder can be restored
+    [PASS] full: file names with spaces survive
+    [PASS] full: other folders are NOT restored
+    [PASS] full: path may start with the source folder name
+    [PASS] incremental: exit code 0
+    [PASS] incremental: file has the snapshot's content
+    [PASS] incremental: nothing else was restored
+    [PASS] incremental: file with spaces
+    [PASS] unsafe path '../etc/passwd': refused (exit 2)
+    [PASS] unsafe path '/etc/passwd': refused (exit 2)
+    [PASS] unsafe path 'docs/../../x': refused (exit 2)
+    [PASS] unsafe path 'docs/..': refused (exit 2)
+    [PASS] unsafe paths created no restore folder
+    [PASS] unknown path in a full backup: exit 6
+    [PASS] unknown path in a snapshot: exit 6
+    [PASS] snapshot symlink pointing outside: nothing outside is restored (exit 5 or 6)
+    [PASS] corrupted backup: single-file restore refused (exit 5)
+
+=== TEST 25: Restore by date (--date)
+    Objective : --restore --date picks the newest backup made at or before a date.
+    Procedure : three backups dated 10, 5 and 0 days ago; ask for several dates, bad dates and bad option mixes
+    Expected  : right backup chosen; exit 6 if nothing that old; exit 2 for bad input
+    [PASS] 7 days ago -> backup #1
+    [PASS] 3 days ago -> backup #2
+    [PASS] today (end of day) -> newest backup #3
+    [PASS] older than every backup: exit 6
+    [PASS] bad date text: exit 2
+    [PASS] impossible date: exit 2
+    [PASS] ID and --date together: exit 2
+    [PASS] --restore with nothing: exit 2
+    [PASS] --date without --restore: exit 2
+    [PASS] --path without --restore: exit 2
+    [PASS] real restore by date works (exit 0)
+    [PASS] restored backup #1
+    [PASS] date with time + --path together
+    [PASS] menu: 'date' option picks #2
+    [PASS] menu: single-file prompt works
+    [PASS] menu: bad date explained, menu survives
+
+=== TEST 26: Dry run (--dry-run)
+    Objective : Every dry run shows the real plan and changes nothing.
+    Procedure : --full / --incremental / --backup / --restore / --cleanup with --dry-run; compare folders before and after
+    Expected  : plan printed; no new backup, restore folder or deletion; bad combinations rejected
+    [PASS] full: exit 0 and says nothing was created
+    [PASS] full: reports the real file count
+    [PASS] incremental: lists the new file
+    [PASS] incremental: lists the modified file
+    [PASS] incremental: lists the deleted file
+    [PASS] incremental: counts 1 new, 1 modified, 1 deleted
+    [PASS] restore: exit 0, nothing restored
+    [PASS] restore of a folder from a snapshot: plan only
+    [PASS] scheduled-style run: exit 0
+    [PASS] scheduled-style run: previews retention too
+    [PASS] nothing at all changed on disk (backups, checksums, restore, catalogue)
+    [PASS] cleanup: lists backups eligible for deletion
+    [PASS] cleanup: says nothing was deleted
+    [PASS] cleanup: nothing deleted (catalogue and files identical)
+    [PASS] the same cleanup without --dry-run does delete
+    [PASS] --dry-run with --install-cron: exit 2
+    [PASS] --dry-run with the interactive menu: exit 2
+    [PASS] dry run still validates the source (exit 6)
+
+=== TEST 27: Remote copy (--sync-remote)
+    Objective : Backups and checksums are copied to a second location, verified by checksum, never deleted there; bad targets are refused.
+    Procedure : local target dir, damaged remote copy, unwritable / overlapping / missing target, ssh-style target with a stand-in rsync, REMOTE_SYNC=yes
+    Expected  : identical copy; repair of damaged copy; exit 4/2/3 for bad targets; automatic copy only after --backup
+    [PASS] dry run: exit 0, plan lists files
+    [PASS] dry run: target folder was not created
+    [PASS] sync: exit 0
+    [PASS] sync: verified
+    [PASS] sync: backups are identical on the target
+    [PASS] sync: checksums are identical on the target
+    [PASS] sync: temporary files are not copied
+    [PASS] sync: logged
+    [PASS] second sync sends nothing
+    [PASS] a damaged remote copy is repaired
+    [PASS] nothing is ever deleted on the target
+    [PASS] the remote archive matches its remote SHA-256 file
+    [PASS] no REMOTE_TARGET: exit 2
+    [PASS] unwritable target: exit 4
+    [PASS] unwritable target: alert recorded
+    [PASS] target inside the backup folder: refused (exit 2)
+    [PASS] config REMOTE_TARGET="-oProxyCommand=evil": rejected (exit 2)
+    [PASS] config REMOTE_TARGET="a;b": rejected (exit 2)
+    [PASS] config REMOTE_SYNC="maybe": rejected (exit 2)
+    [PASS] config REMOTE_SYNC="yes": rejected (exit 2)
+    [PASS] config REMOTE_SSH_PORT="70000": rejected (exit 2)
+    [PASS] ssh target: command uses BatchMode and the chosen port
+    [PASS] ssh target: destination is host:path/backups/
+    [PASS] ssh target: no --delete anywhere
+    [PASS] manual --full does NOT copy remotely
+    [PASS] --backup copies remotely (exit 0)
+    [PASS] the new backup is on the target
+
+=== TEST 28: Alerts (--test-alert and failure alerts)
+    Objective : Unattended failures raise an alert (file, e-mail, desktop); successes only with ALERT_ON=always; never from manual runs, the menu or a dry run.
+    Procedure : stand-in 'mail' program; failing --backup, --verify on a corrupted backup, ALERT_ON=never/always, failing mail
+    Expected  : alerts.log lines and one mail per event; backup exit codes unchanged; alert problems never fail a backup
+    [PASS] test alert: exit 0
+    [PASS] test alert: written to alerts.log
+    [PASS] test alert: e-mail handed to mail with the address
+    [PASS] test alert: e-mail body names the event
+    [PASS] test alert with --dry-run sends nothing
+    [PASS] failing --backup keeps its exit code (6)
+    [PASS] failing --backup: FAIL alert recorded
+    [PASS] failing --backup: e-mail sent
+    [PASS] manual --full failure: no alert
+    [PASS] dry run failure: no alert
+    [PASS] successful --backup with ALERT_ON=failure: no alert
+    [PASS] corrupted backup: --verify exit 5
+    [PASS] corrupted backup: alert raised
+    [PASS] verification failure inside the menu: no alert (you are looking at it)
+    [PASS] ALERT_ON=always: success alert
+    [PASS] ALERT_ON=never: nothing recorded
+    [PASS] a failing mail program never fails the backup
+    [PASS] invalid ALERT_EMAIL: exit 2
+    [PASS] invalid ALERT_ON: exit 2
+
+=== TEST 29: Menu: new entries (9 Remote Copy & Alerts, 0 Exit) and dashboard
+    Objective : The dashboard shows remote/alert status; menu 9 reaches every sub-entry; 0 exits.
+    Procedure : pipe choices into the menu
+    Expected  : rows present; sub-menu actions run; clean goodbye
+    [PASS] exit code 0
+    [PASS] dashboard has a Remote copy row
+    [PASS] dashboard has an Alerts row
+    [PASS] menu lists 9 Remote Copy & Alerts and 0 Exit
+    [PASS] sub-menu 3 shows the settings
+    [PASS] sub-menu 2 previews the copy
+    [PASS] sub-menu 1 copies
+    [PASS] sub-menu 4 sends a test alert
+    [PASS] sub-menu 5 rebuilds the rescue kit
+    [PASS] sub-menu 6 searches for backups
+    [PASS] dashboard shows the Health row
+    [PASS] dashboard shows ledger and drill rows
+    [PASS] the copy really happened
+    [PASS] clean goodbye
+
+=== TEST 30: History ledger and --audit (tamper-evident hash chain)
+    Objective : Every backup and every retention deletion is chained to the previous event; --audit detects edits, removals, truncation, a deleted ledger, altered backups and catalogue changes.
+    Procedure : make backups, audit, then tamper with the ledger / catalogue / archives in turn (restoring the state between attempts)
+    Expected  : clean audit exit 0; every kind of tampering exits 5 and names the problem; legitimate cleanup keeps the audit green
+    [PASS] ledger has one CREATE line per backup
+    [PASS] first entry points to the genesis hash
+    [PASS] every entry points to the hash of the previous one
+    [PASS] head file records the newest entry
+    [PASS] clean audit: exit 0
+    [PASS] clean audit: says AUDIT PASSED
+    [PASS] clean audit: shows the chain head
+    [PASS] quick audit: passes and skips the disk check
+    [PASS] edited ledger line: BROKEN (exit 5)
+    [PASS] removed ledger line: BROKEN (exit 5)
+    [PASS] truncated ledger: TRUNCATED (exit 5)
+    [PASS] deleted ledger: DELETED (exit 5), not silently rebuilt
+    [PASS] catalogue line removed: MISSING (exit 5)
+    [PASS] catalogue line added: UNRECORDED (exit 5)
+    [PASS] backup deleted behind AutoVault's back: exit 5
+    [PASS] archive AND its checksum file altered together: ALTERED (exit 5)
+    [PASS]   (plain --verify cannot see that: it trusts the checksum file)
+    [PASS] unknown backup folder: warning only (exit 0)
+    [PASS] restored pristine state audits clean again
+    [PASS] cleanup deleted old backups
+    [PASS] ledger records the deletions (DELETE lines)
+    [PASS] audit is still green after a legitimate cleanup
+    [PASS] old vault without a ledger: existing backups ADOPTED, audit passes
+    [PASS] audit with --dry-run changes nothing when there is no ledger
+    [PASS] scheduled run with a damaged ledger: exit 5
+    [PASS] scheduled run: retention cleanup was skipped
+    [PASS] scheduled run: nothing was deleted (count only grew by the new backup)
+    [PASS] scheduled run: alert recorded
+
+=== TEST 31: Restore drill (--drill)
+    Objective : A random sample of files is really restored into a temporary folder and compared; failures are reported honestly.
+    Procedure : drill a full backup and a snapshot, dry run, damaged / missing backup, a source file that no longer matches
+    Expected  : PASSED with the right proof counts; exit 5 for damage, 6 for missing; nothing left behind
+    [PASS] full backup: drill passes (exit 0)
+    [PASS] full backup: all sampled files restored
+    [PASS] full backup: files compared with the unchanged live source
+    [PASS] snapshot: drill passes (exit 0)
+    [PASS] snapshot: SHA-256 proof from the manifest
+    [PASS] no temporary drill folder is left behind
+    [PASS] result remembered for the dashboard
+    [PASS] drill logged
+    [PASS] drill all: every backup tested (exit 0)
+    [PASS] DRILL_FILES=2 samples 2 files
+    [PASS] dry run: shows the sample, restores nothing
+    [PASS] an archive file that disagrees with an old-dated live file is caught (exit 5)
+    [PASS] failed drill is logged as an error
+    [PASS] failed drill is remembered
+    [PASS] damaged archive: drill stops with exit 5
+    [PASS] missing archive: exit 6
+    [PASS] unknown backup: exit 6
+    [PASS] no backups yet: exit 6
+    [PASS] DRILL_AFTER_BACKUP=yes: scheduled run drills the new backup
+    [PASS] DRILL_FILES=0 rejected (exit 2)
+    [PASS] DRILL_AFTER_BACKUP=maybe rejected (exit 2)
+
+=== TEST 32: Rescue kit (recover.sh) and drive finder
+    Objective : The backup folder carries a standalone recover.sh, instructions and an index, so data can be recovered with no AutoVault installed.
+    Procedure : copy backups+checksums to a 'USB' folder, run recover.sh with an empty environment: list / verify / restore / single file / damaged backup / find
+    Expected  : restore works from the copy alone; damaged backup refused; unsafe paths refused; --find-backups finds a catalogue
+    [PASS] kit files exist
+    [PASS] index lists every backup with its SHA-256
+    [PASS] README mentions recover.sh and the original source
+    [PASS] recover.sh itself is ShellCheck-clean
+    [PASS] recover.sh list (empty environment, no AutoVault)
+    [PASS] recover.sh verify all: intact
+    [PASS] recover.sh restore of a FULL backup
+    [PASS] recover.sh restore latest (snapshot)
+    [PASS] recover.sh single-file restore (path with the source folder name)
+    [PASS] recover.sh single file from a snapshot (spaces)
+    [PASS] recover.sh refuses unsafe path '../x'
+    [PASS] recover.sh refuses unsafe path '/etc/passwd'
+    [PASS] recover.sh refuses unsafe path 'docs/..'
+    [PASS] recover.sh refuses to restore a damaged backup
+    [PASS] recover.sh verify all reports the damage (non-zero)
+    [PASS] --find-backups finds an AutoVault catalogue on a mounted drive
+    [PASS] recover.sh find does the same
+    [PASS] --rescue-kit rewrites a deleted kit
+    [PASS] --rescue-kit --dry-run says what it would do
+    [PASS] RESCUE_KIT=no: no kit is written
+    [PASS] RESCUE_KIT=maybe rejected (exit 2)
+    [PASS] the rescue kit travels with the remote copy
+
+=== TEST 33: Vault Health score (--health)
+    Objective : One 0-100 score built from observed evidence (freshness, integrity, restore proof, history, second copy, schedule, rescue kit); critical findings force AT RISK and exit 5; the command never writes anything.
+    Procedure : score an empty vault, then a vault that gains a drill, a second copy and a cron entry; age a backup; corrupt an archive; tamper with the history; fake a failed drill
+    Expected  : exact point totals at every stage; exit 0 unless a critical finding exists; no file is changed by --health
+    [PASS] empty vault: 0 / 100 AT RISK, exit 0 (nothing is damaged yet)
+    [PASS] full backup only: 65 / 100 FAIR (freshness 25 + integrity 20 + history 15 + rescue kit 5)
+    [PASS] breakdown lists all seven categories
+    [PASS] --health changed nothing (no file content, no timestamp, no log line)
+    [PASS] advice is listed for what is missing
+    [PASS] after a passed drill: 80 / 100
+    [PASS] second copy configured but not yet copied: 85 / 100
+    [PASS] after --sync-remote: 95 / 100 EXCELLENT (newest backup present at the target)
+    [PASS] with the cron entry: 100 / 100 EXCELLENT, no advice section
+    [PASS] a commented-out cron line does not count
+    [PASS] newest backup 5 days old: freshness 10 / 25 (total 85)
+    [PASS] 40 days old: freshness 0 / 25 (total 75)
+    [PASS] a drill older than 30 days earns only 8 / 15
+    [PASS] a failed drill is CRITICAL: AT RISK and exit 5 whatever the number
+    [PASS] dashboard shows a Health row
+    [PASS] verify menu accepts the word 'health'
+    [PASS] rescue kit whose index misses the newest backup: 3 / 5
+    [PASS] a backup that failed its SHA-256 check: integrity 0 / 20, CRITICAL, exit 5
+    [PASS] edited history: CRITICAL, exit 5, History 0 / 15
+    [PASS] --health with --dry-run is accepted
+    [PASS] backups but no history yet: History 0 / 15 with advice, not critical (exit 0)
+    [PASS]   and --health did not create the history behind your back
+    [PASS] ssh target: never connects (finishes at once), 5 / 15 'configured'
+
+=== TEST 34: Static analysis
+    Objective : Every script passes 'bash -n'; ShellCheck is clean when installed.
+    Procedure : bash -n <file> ; shellcheck -x <files>
+    Expected  : no syntax errors; no ShellCheck findings
+    [PASS] bash -n autovault.sh
+    [PASS] bash -n modules/alert.sh
+    [PASS] bash -n modules/backup.sh
+    [PASS] bash -n modules/catalogue.sh
+    [PASS] bash -n modules/cleanup.sh
+    [PASS] bash -n modules/config.sh
+    [PASS] bash -n modules/drill.sh
+    [PASS] bash -n modules/health.sh
+    [PASS] bash -n modules/ledger.sh
+    [PASS] bash -n modules/logger.sh
+    [PASS] bash -n modules/remote.sh
+    [PASS] bash -n modules/rescue.sh
+    [PASS] bash -n modules/restore.sh
+    [PASS] bash -n modules/scheduler.sh
+    [PASS] bash -n modules/ui.sh
+    [PASS] bash -n modules/utils.sh
+    [PASS] bash -n modules/verify.sh
+    [PASS] bash -n tests/run_tests.sh
+    [PASS] shellcheck: no findings
+    [PASS] scripts are executable
+
+============================================================
+ RESULT: 422 passed, 0 failed, 0 skipped  (34 tests)
+============================================================

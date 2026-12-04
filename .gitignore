@@ -1,0 +1,11 @@
+# runtime data (never commit backups, checksums, logs or restored files)
+backups/*
+!backups/.gitkeep
+checksums/*
+!checksums/.gitkeep
+restore/*
+!restore/.gitkeep
+logs/*.log
+*.tmp
+.tmp_*
+.autovault.lock
